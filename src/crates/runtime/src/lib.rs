@@ -30,6 +30,7 @@ pub use agent_hud_platform::brand;
 pub use agent_hud_platform::claude_plugin;
 pub use agent_hud_platform::client_executable;
 pub use agent_hud_platform::client_program;
+pub use agent_hud_platform::coordinator_pairing;
 pub use agent_hud_platform::deepseek_plugin;
 pub use agent_hud_platform::delivery;
 pub use agent_hud_platform::gemini_accessibility;

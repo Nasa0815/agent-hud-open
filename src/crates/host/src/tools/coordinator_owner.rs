@@ -1,5 +1,5 @@
 //! Owner-approved external coordinator grants, available only in native Settings.
-use super::coordinator_grant::Grant;
+use super::coordinator_grant::{self, Grant};
 use serde_json::{json, Value};
 use std::sync::{Mutex, PoisonError};
 use tauri::Manager;
@@ -16,6 +16,37 @@ pub(crate) fn coordinator_owner(
     let grants = app.state::<CoordinatorGrants>();
     let mut grant = grants.0.lock().unwrap_or_else(PoisonError::into_inner);
     match params["action"].as_str() {
+        Some("pair_status") => coordinator_grant::pair_status(),
+        Some("revoke_pair") => coordinator_grant::revoke_pairing(),
+        Some("pair") => {
+            if snapshot["settings"]["agentMessages"] != true {
+                return Err("Enable agent messaging first".into());
+            }
+            let projects = params["projects"].as_array().ok_or("Choose projects")?;
+            let mut chosen = Vec::new();
+            for target in projects {
+                let project = target["project"].as_str().ok_or("Project ID required")?;
+                let source = target["source"].as_str().ok_or("Project source required")?;
+                let found = snapshot["sessions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|s| {
+                        s["project"] == project
+                            && s["source"] == source
+                            && s["parentId"].is_null()
+                            && s["archived"] != true
+                    });
+                if !found {
+                    return Err("Choose a project with a live main session".into());
+                }
+                let target = (source.to_owned(), project.to_owned());
+                if !chosen.contains(&target) {
+                    chosen.push(target);
+                }
+            }
+            coordinator_grant::issue_pairing(params["name"].as_str().unwrap_or_default(), chosen)
+        }
         Some("revoke") => {
             *grant = None;
             Ok(json!({"revoked":true}))

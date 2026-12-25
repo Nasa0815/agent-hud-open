@@ -31,7 +31,7 @@ const NOT_SENT: &str =
     "Agent HUD did not get to this call in time, and nothing was sent. Send it again.";
 const UNKNOWN: &str = "Agent HUD did not answer in time, and the message may still have gone out. Tell the user before sending it again.";
 
-pub fn run(directory: &Path) -> io::Result<()> {
+pub fn run(directory: &Path, paired: bool) -> io::Result<()> {
     let output = Arc::new(Mutex::new(io::stdout()));
     let directory = Arc::new(directory.to_owned());
     let mut answering = Vec::new();
@@ -41,6 +41,19 @@ pub fn run(directory: &Path) -> io::Result<()> {
         answering.retain(|thread: &std::thread::JoinHandle<()>| !thread.is_finished());
         answering.push(std::thread::spawn(move || {
             let response = match serde_json::from_str::<Value>(&line) {
+                Ok(request) if paired => {
+                    match paired_request(&request, || {
+                        let bytes = agent_hud_runtime::coordinator_pairing::read(&directory)?
+                            .ok_or("No owner-approved coordinator pairing")?;
+                        let record: Value = serde_json::from_slice(&bytes)
+                            .map_err(|_| "Invalid coordinator pairing record")?;
+                        record["token"].as_str().map(str::to_owned)
+                            .ok_or_else(|| "Invalid coordinator pairing record".into())
+                    }) {
+                        Ok(request) => answer(&request, &|request| local_tools::request(&directory, request), SEND_WAIT),
+                        Err(message) => json!({"id":request["id"],"error":{"code":"pairing_unavailable","message":message}}),
+                    }
+                }
                 Ok(request) => or_saved(
                     &request,
                     answer(
@@ -65,6 +78,32 @@ pub fn run(directory: &Path) -> io::Result<()> {
         let _ = thread.join();
     }
     Ok(())
+}
+
+/// The paired transport only accepts the three coordinator operations. It
+/// reads its own OS credential internally; callers cannot supply one, select
+/// another identity, or use this mode as a general host tool relay.
+fn paired_request(
+    request: &Value,
+    read_token: impl FnOnce() -> Result<String, String>,
+) -> Result<Value, String> {
+    let params = &request["params"];
+    if request["method"] != "coordinator_call"
+        || !matches!(
+            params["name"].as_str(),
+            Some("list_sessions" | "send_message" | "get_replies")
+        )
+        || params.get("token").is_some()
+        || params.get("caller").is_some()
+    {
+        return Err("Paired transport only accepts token-free coordinator requests".into());
+    }
+    let token = read_token()?;
+    Ok(
+        json!({"id":request["id"],"method":"coordinator_call","params":{
+            "token":token, "name":params["name"], "arguments":params["arguments"]
+        }}),
+    )
 }
 
 /// `response`, or for `host_tools` the app did not answer, the tools it last
@@ -131,6 +170,22 @@ fn answer(request: &Value, ask: &dyn Fn(&Value) -> Result<Value, String>, wait: 
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn paired_transport_rejects_unrelated_calls_before_reading_credential() {
+        for req in [
+            json!({"method":"host_tool","params":{"name":"start_session"}}),
+            json!({"method":"coordinator_call","params":{"name":"approve"}}),
+            json!({"method":"coordinator_call","params":{"name":"list_sessions","token":"manual"}}),
+            json!({"method":"coordinator_call","params":{"name":"send_message","caller":{}}}),
+        ] {
+            assert!(paired_request(&req, || panic!("must not read")).is_err());
+        }
+        let req = json!({"id":7,"method":"coordinator_call","params":{"name":"list_sessions","arguments":{}}});
+        let paired = paired_request(&req, || Ok("synthetic".into())).unwrap();
+        assert_eq!(paired["params"]["token"], "synthetic");
+        assert!(paired_request(&req, || Err("revoked".into())).is_err());
+    }
 
     fn send() -> Value {
         json!({"id":7,"method":"host_tool","params":{"name":"send_message","call":"c-1","arguments":{"to":"s","text":"Hi"}}})

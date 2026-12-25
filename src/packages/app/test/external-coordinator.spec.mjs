@@ -35,7 +35,7 @@ test("the active Agents page exposes owner-controlled coordinator grants", async
         import {AgentsPage} from "../src/settings/brands/AgentsPage";
         window.calls=[];
         const sessions=[
-          {id:"test",source:"claude",title:"Sample session"},
+          {id:"test",source:"claude",title:"Sample session",project:"D:/Genting"},
           {id:"archived",source:"codex",title:"Archived session",archived:true},
           {id:"child",source:"claude",title:"Child session",parentId:"test"}
         ];
@@ -45,7 +45,16 @@ test("the active Agents page exposes owner-controlled coordinator grants", async
           window.demo=()=>setMode("demo");
           const action=React.useCallback(async(method,params)=>{
             if(method==="brand_rows"||method==="custom_agents")return [];
+            if(method==="coordinator_owner"&&params.action==="pair_status")return window.paired??{supported:true,paired:false};
             window.calls.push({method,params});
+            if(method==="coordinator_owner"&&params.action==="pair"){
+              window.paired={supported:true,paired:true,name:params.name,projects:params.projects.map(p=>[p.source,p.project])};
+              return window.paired;
+            }
+            if(method==="coordinator_owner"&&params.action==="revoke_pair"){
+              window.paired={supported:true,paired:false};
+              return window.paired;
+            }
             if(method==="set_setting"){
               setSettings(old=>({...old,[params.key]:params.value}));
             }
@@ -72,7 +81,9 @@ test("the active Agents page exposes owner-controlled coordinator grants", async
   await expect(grant).toBeDisabled();
   await expect(page.getByText("Archived session")).toHaveCount(0);
   await expect(page.getByText("Child session")).toHaveCount(0);
-  await page.getByRole("textbox", { name: "Coordinator name" }).fill("Nasa");
+  await page
+    .getByRole("textbox", { name: "Coordinator name", exact: true })
+    .fill("Nasa");
   await page.getByRole("checkbox", { name: "claude: Sample session" }).check();
   await expect(grant).toBeDisabled();
   expect(await page.evaluate(() => window.calls)).toEqual([]);
@@ -84,7 +95,7 @@ test("the active Agents page exposes owner-controlled coordinator grants", async
     "password",
   );
   await expect(page.getByRole("button", { name: "Copy token" })).toBeVisible();
-  await page.getByRole("button", { name: "Revoke" }).click();
+  await page.getByRole("button", { name: "Revoke", exact: true }).click();
   await expect(page.getByLabel("Coordinator grant token")).toHaveCount(0);
   expect(await page.evaluate(() => window.calls)).toEqual([
     { method: "set_setting", params: { key: "agentMessages", value: true } },
@@ -98,6 +109,30 @@ test("the active Agents page exposes owner-controlled coordinator grants", async
     },
     { method: "coordinator_owner", params: { action: "revoke" } },
   ]);
+  const pair = page.getByRole("button", { name: "Pair selected projects" });
+  await expect(pair).toBeDisabled();
+  await page
+    .getByRole("textbox", { name: "Trusted coordinator name" })
+    .fill("Nasa");
+  await page.getByRole("checkbox", { name: "claude: D:/Genting" }).check();
+  await expect(pair).toBeEnabled();
+  await pair.click();
+  await expect(page.getByText("Paired: Nasa")).toBeVisible();
+  await expect(page.getByLabel("Coordinator grant token")).toHaveCount(0);
+  expect(await page.evaluate(() => window.calls.at(-1))).toEqual({
+    method: "coordinator_owner",
+    params: {
+      action: "pair",
+      name: "Nasa",
+      projects: [{ source: "claude", project: "D:/Genting" }],
+    },
+  });
+  await page.getByRole("button", { name: "Revoke trusted pairing" }).click();
+  await expect(page.getByText("Paired: Nasa")).toHaveCount(0);
+  expect(await page.evaluate(() => window.calls.at(-1))).toEqual({
+    method: "coordinator_owner",
+    params: { action: "revoke_pair" },
+  });
   await page.evaluate(() => window.demo());
   await expect(
     page.getByText("External coordinator (experimental)"),

@@ -172,13 +172,16 @@ fn handle(
     if method == "coordinator_call" {
         let snapshot = published.as_deref().ok_or("Application data is loading")?;
         let grants = app.state::<CoordinatorGrants>();
-        let operation = grants
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .ok_or("No owner-approved coordinator grant")?
-            .authorize(&params, snapshot, std::time::Instant::now())?;
+        let operation = {
+            let temporary = grants.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let now = std::time::Instant::now();
+            let token = params["token"].as_str().unwrap_or_default();
+            if let Some(temporary) = temporary.as_ref().filter(|g| g.authorized(token, now)) {
+                temporary.authorize(&params, snapshot, now)?
+            } else {
+                coordinator_grant::paired_grant()?.authorize(&params, snapshot, now)?
+            }
+        };
         if params["name"] == "list_sessions" {
             return Ok(operation);
         }

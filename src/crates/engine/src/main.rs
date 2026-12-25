@@ -11,8 +11,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // App-channel mode is a transport only. No Runtime, watcher, database or
     // provider job is created, even when the application is absent or tools off.
-    if std::env::args().any(|arg| arg == "--app-channel") {
-        return Ok(relay::run(&agent_hud_runtime::local_tools_directory()?)?);
+    let paired = std::env::args().any(|arg| arg == "--paired-coordinator");
+    if paired || std::env::args().any(|arg| arg == "--app-channel") {
+        return Ok(relay::run(
+            &agent_hud_runtime::local_tools_directory()?,
+            paired,
+        )?);
     }
     let executable = std::env::current_exe().ok();
     let _ownership = agent_hud_runtime::claim_collector(false, executable.as_deref())?;

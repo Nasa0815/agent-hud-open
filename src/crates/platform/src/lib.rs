@@ -15,6 +15,7 @@ pub mod brand;
 pub mod claude_plugin;
 pub mod client_features;
 pub mod clients;
+pub mod coordinator_pairing;
 mod data_folder;
 pub mod deepseek_plugin;
 pub mod delivery;

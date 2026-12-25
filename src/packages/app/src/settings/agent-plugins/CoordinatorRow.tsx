@@ -3,6 +3,7 @@ import type { Snapshot } from "@agent-hud/protocol";
 import { toast } from "sonner";
 import { Row, type SettingsPaneProps } from "../SettingsPrimitives";
 import { LinkButton } from "../SettingsControls";
+import { TrustedCoordinatorRow } from "./TrustedCoordinatorRow";
 
 /** An external client is not a native agent session. Only the owner may grant
  * it an expiring, limited identity from the local Settings window. */
@@ -127,6 +128,7 @@ export function CoordinatorRow({
           Revoke
         </LinkButton>
       </Row>
+      <TrustedCoordinatorRow snapshot={snapshot} action={action} />
     </>
   );
 }
